@@ -1,0 +1,6 @@
+node_modules/
+soc_platform.db
+.soc_initial_password
+.enc_salt.*
+*.zip
+*.bak
