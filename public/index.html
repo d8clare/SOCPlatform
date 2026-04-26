@@ -6878,6 +6878,7 @@ function getSLAHours(severity){
   }catch(e){ return SLA_DEFAULTS[severity]||24; }
 }
 function getSLAStatus(inc){
+  if(state.slaDisabled) return null;
   if(inc.status==='closed') return null;
   const limitMs = getSLAHours(inc.severity) * 3600000;
   const elapsedMs = Date.now() - inc.createdAt;
@@ -6957,6 +6958,7 @@ function clearAllTimers(){
   Object.values(state.timerIntervals).forEach(t=>clearInterval(t));
   state.timerIntervals={};
   if(state._auditRefreshTimer){ clearInterval(state._auditRefreshTimer); state._auditRefreshTimer=null; }
+  if(state._analyticsRefreshTimer){ clearInterval(state._analyticsRefreshTimer); state._analyticsRefreshTimer=null; }
 }
 function navigate(view,id){
   clearAllTimers();
@@ -10057,6 +10059,7 @@ async function loadFromStorage(){
       }
     });
     if(settingsData.org_name) state.orgName = settingsData.org_name;
+    state.slaDisabled = settingsData.sla_enabled === '0';
     state._llmConfigured = !!(settingsData.llm_provider && settingsData.llm_api_key_set);
   }
 
@@ -12755,10 +12758,10 @@ async function renderSettings(){
 
     <!-- Tab bar -->
     <div class="settings-tabs">
-      <button class="settings-tab-btn${_settingsActiveTab==='security'?' active':''}"   data-tab="security"     onclick="showSettingsTab('security')">🔐 Security</button>
-      ${state.currentUser?.role==='admin'?`<button class="settings-tab-btn${_settingsActiveTab==='integrations'?' active':''}" data-tab="integrations" onclick="showSettingsTab('integrations')">🔗 Integrations</button>`:''}
-      ${state.currentUser?.role==='admin'?`<button class="settings-tab-btn${_settingsActiveTab==='sla'?' active':''}"        data-tab="sla"          onclick="showSettingsTab('sla')">⏱ SLA</button>`:''}
-      <button class="settings-tab-btn${_settingsActiveTab==='about'?' active':''}"      data-tab="about"        onclick="showSettingsTab('about')">ℹ About</button>
+      <button class="settings-tab-btn${_settingsActiveTab==='security'?' active':''}"   data-tab="security"     onclick="showSettingsTab('security')">Security</button>
+      ${state.currentUser?.role==='admin'?`<button class="settings-tab-btn${_settingsActiveTab==='integrations'?' active':''}" data-tab="integrations" onclick="showSettingsTab('integrations')">Integrations</button>`:''}
+      ${state.currentUser?.role==='admin'?`<button class="settings-tab-btn${_settingsActiveTab==='sla'?' active':''}"        data-tab="sla"          onclick="showSettingsTab('sla')">SLA</button>`:''}
+      <button class="settings-tab-btn${_settingsActiveTab==='about'?' active':''}"      data-tab="about"        onclick="showSettingsTab('about')">About</button>
     </div>
 
     <!-- ═══ SECURITY TAB ═══ -->
@@ -13039,9 +13042,9 @@ async function renderSettings(){
             <div id="llm-ranges-status" style="font-size:11px;font-family:var(--mono);margin-top:5px"></div>
           </div>
           <div class="form-group" style="margin:0">
-            <label class="form-label">Internal Domain Suffix <span style="font-size:10px;color:var(--text3)">(hostnames ending with this are sanitized)</span></label>
+            <label class="form-label">Internal Domain Suffixes <span style="font-size:10px;color:var(--text3)">(comma-separated — hostnames ending with any of these are sanitized)</span></label>
             <div style="display:flex;gap:8px">
-              <input class="form-input" id="llm-domain-input" type="text" value="${esc(settings.llm_internal_domain||'')}" placeholder="corp.example.com" style="font-family:var(--mono);font-size:12px">
+              <input class="form-input" id="llm-domain-input" type="text" value="${esc(settings.llm_internal_domain||'')}" placeholder="corp.acme.com, internal.org, mycompany.local" style="font-family:var(--mono);font-size:12px">
               <button class="btn btn-action" style="flex-shrink:0" onclick="saveSettingKey('llm_internal_domain','llm-domain-input','llm-domain-status')">Save</button>
             </div>
             <div id="llm-domain-status" style="font-size:11px;font-family:var(--mono);margin-top:5px"></div>
@@ -13067,9 +13070,14 @@ async function renderSettings(){
           </div>
         </div>
         <div class="panel-body" style="display:flex;flex-direction:column;gap:12px">
+          <label style="display:flex;gap:10px;align-items:center;cursor:pointer;font-size:13px;font-weight:500;color:var(--text)">
+            <input type="checkbox" id="sla-enabled-toggle" ${settings.sla_enabled!=='0'?'checked':''}
+              onchange="saveSettingKey('sla_enabled',null,'sla-status',this.checked?'1':'0');state.slaDisabled=!this.checked;document.getElementById('sla-fields').style.opacity=this.checked?'1':'0.4'">
+            Enable SLA tracking
+          </label>
+          <div id="sla-fields" style="display:flex;flex-direction:column;gap:12px;transition:opacity .2s;${settings.sla_enabled==='0'?'opacity:0.4':''}">
           <div style="font-size:12px;color:var(--text2);background:var(--blue-bg);border:0.5px solid var(--blue-b);border-radius:7px;padding:10px 12px">
-            Set the maximum response time in hours for each severity. A visual warning fires at 80%, breach at 100%.
-            Changes take effect immediately — no restart needed.
+            Maximum response time per severity. Warning at 80%, breach at 100%.
           </div>
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
             ${ (function(){
@@ -13091,6 +13099,7 @@ async function renderSettings(){
             <button class="btn btn-ghost" onclick="resetSLASettings()">Reset to Defaults</button>
           </div>
           <div id="sla-status" style="font-size:11px;font-family:var(--mono);color:var(--text3)"></div>
+          </div>
         </div>
       </div>
 
@@ -13224,7 +13233,7 @@ async function renderSettings(){
           </div>
         </div>
         <div class="panel-body" style="font-size:12px;color:var(--text2);font-family:var(--mono);line-height:2">
-          <div style="font-weight:700;color:var(--text);font-size:13px;margin-bottom:4px">SOC Playbook Platform <span style="font-weight:400;color:var(--text3)">v2.4.6</span></div>
+          <div style="font-weight:700;color:var(--text);font-size:13px;margin-bottom:4px">SOC Playbook Platform <span style="font-weight:400;color:var(--text3)">v3.0</span></div>
           <div>📋 ${Object.keys(PLAYBOOKS).length} playbook${Object.keys(PLAYBOOKS).length!==1?'s':''} loaded</div>
           <div>📁 ${state.cases.length} case${state.cases.length!==1?'s':''} · ${state.cases.filter(c=>c.status!=='closed').length} open</div>
           <div>👥 ${TEAM.length} team member${TEAM.length!==1?'s':''}</div>
@@ -16714,6 +16723,13 @@ function renderAnalytics(){
     btn.onclick=openAnalyticsCustomise;
     actions.prepend(btn);
   }
+  // Auto-refresh every 60s while on analytics
+  if(state._analyticsRefreshTimer) clearInterval(state._analyticsRefreshTimer);
+  state._analyticsRefreshTimer = setInterval(async ()=>{
+    if(state.view!=='analytics') return;
+    try{ const d=await apiFetch('GET','/cases'); if(d&&Array.isArray(d)){state.cases=d;renderCaseReports();} }catch(e){}
+  }, 60000);
+
   // Apply widget visibility and order
   const aw = getAnalyticsWidgets();
   const ao = getAnalyticsOrder();
@@ -18913,13 +18929,20 @@ function exportCaseReport(caseId){
   </div>
 
   <div class="no-print" style="text-align:center;margin-top:24px">
-    <button onclick="window.print()" style="padding:12px 28px;font-size:14px;cursor:pointer;border:none;background:#1a1d27;color:#fff;border-radius:8px;font-weight:600">🖨 Print / Save as PDF</button>
+    <button onclick="window.print()" style="padding:12px 28px;font-size:14px;cursor:pointer;border:none;background:#1a1d27;color:#fff;border-radius:8px;font-weight:600">Save as PDF</button>
   </div>
   </body></html>`;
 
   const w = window.open('','_blank','width=1100,height=900');
   if(w){ w.document.write(html); w.document.close(); }
+  return w;
 }
+
+function exportCasePDF(caseId){
+  const w = exportCaseReport(caseId);
+  if(w){ setTimeout(()=>{ w.print(); },800); }
+}
+window.exportCasePDF = exportCasePDF;
 
 // ===========================
 // CASE ATTACHMENTS (Phase 4)
@@ -20100,7 +20123,7 @@ function renderCaseDetail(){
           <option value="">Unassigned</option>
           ${TEAM.map(t=>`<option value="${esc(t.name)}" ${c.analyst===t.name?'selected':''}>${esc(t.name)}</option>`).join('')}
         </select>
-        <button class="btn btn-ghost" style="margin-left:auto;font-size:11px" onclick="exportCaseReport('${esc(c.id)}')">Export Report</button>
+        <button class="btn btn-ghost" style="margin-left:auto;font-size:11px" onclick="exportCasePDF('${esc(c.id)}')">Export Report</button>
         
         ${!closed?`<button class="btn btn-danger" style="font-size:11px" onclick="openCloseCaseModal('${esc(c.id)}')">Close Case</button>`
           :`<span class="badge badge-low" style="font-size:11px">Closed ${c.closedAt?timeAgo(c.closedAt):''}</span>
@@ -20131,9 +20154,45 @@ function renderCaseDetail(){
   // Render the playbook runner whenever a playbook is linked — even if currentNode is empty
   // or points to a missing node. The runner's `!node` branch handles the stuck-case recovery
   // UX (history-backed Investigation Map + Go Back button).
+  // Blank cases: show description + executive summary + close button
+  // Playbook cases: show description + playbook runner (which includes exec summary at end)
+  const blankCaseHTML = !_pb ? `
+    ${descPanelHTML}
+    <div class="panel-card" style="margin-bottom:14px">
+      <div class="panel-header"><div class="panel-title">Executive Summary</div></div>
+      <div class="panel-body">
+        <textarea class="form-textarea" id="cd-exec-summary" rows="3" ${dis} style="margin-bottom:4px" placeholder="Summarise the incident: what happened, impact, and outcome..." onblur="saveCasePostIncident('${esc(c.id)}','executiveSummary',this.value)">${esc(c.executiveSummary||'')}</textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="font-size:10px;color:var(--text3)">Appears at the top of exported reports.</div>
+          ${!ro?`<button class="btn btn-ghost" style="font-size:10px;color:var(--purple);padding:2px 8px" id="cd-exec-ai-btn" onclick="aiDraftExecSummary('${esc(c.id)}')">AI Draft</button>`:''}
+        </div>
+      </div>
+    </div>
+    ${!ro&&c.status!=='closed'?`<div class="panel-card" style="margin-bottom:14px">
+      <div class="panel-body" style="text-align:center">
+        <button class="btn btn-danger" style="font-size:12px;width:100%" onclick="openCloseCaseModal('${esc(c.id)}')">Close Case with Classification</button>
+      </div>
+    </div>`:''}` : '';
+
+  // Link Playbook panel (sidebar, blank cases only)
+  const linkPbHTML = !_pb && !ro && !closed ? `
+  <div class="panel-card" style="margin-bottom:14px">
+    <div class="panel-header"><div class="panel-title">Link Playbook</div></div>
+    <div class="panel-body">
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Attach a playbook for guided step-by-step response.</div>
+      <div style="display:flex;gap:8px">
+        <select class="form-select" id="cd-link-pb" style="flex:1;font-size:12px">
+          <option value="">Select playbook...</option>
+          ${Object.values(PLAYBOOKS).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('')}
+        </select>
+        <button class="btn btn-action" onclick="var pid=document.getElementById('cd-link-pb')?.value;if(!pid){showToast('Select a playbook first',true);return;}var _c=state.cases.find(x=>x.id==='${esc(c.id)}');if(_c){_c.linkedPlaybookId=pid;_c.currentNode=PLAYBOOKS[pid]?.startNode||'';_c.playbookHistory=[];_c.checklistState={};_c.updatedAt=Date.now();saveCase(_c).then(()=>renderCaseDetail());}">Link</button>
+      </div>
+    </div>
+  </div>` : '';
+
   const descHTML = _pb
     ? descPanelHTML + renderCasePlaybookRunner(c, _pb, _pbNode, ro)
-    : '';
+    : blankCaseHTML;
 
   // 2b. Mini Playbook Panel (SIEM Rule Investigation Steps)
   const linkedRule = c.linkedRuleId ? getSiemRule(c.linkedRuleId) : null;
@@ -20657,6 +20716,7 @@ function renderCaseDetail(){
       ${tasksHTML}
     </div>
     <div class="side-panel">
+      ${linkPbHTML}
       ${checklistPanelHTML}
       ${iocsHTML}
       ${assetsHTML}

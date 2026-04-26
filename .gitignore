@@ -1,6 +1,10 @@
 node_modules/
 soc_platform.db
+soc_platform.db-shm
+soc_platform.db-wal
 .soc_initial_password
 .enc_salt.*
 *.zip
 *.bak
+*.pre-audit-bak
+*.pre-incidents-bak

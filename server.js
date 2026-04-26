@@ -1615,7 +1615,7 @@ app.get('/api/settings', requireAuth, wrap((req, res) => {
   // Return all settings (never expose raw secrets — only set/not-set flags)
   const keys = ['org_name','smtp_host','smtp_port','smtp_user','smtp_from',
                  'email_notifications_enabled','notif_case_created','notif_case_assigned','notif_case_closed','notif_sla_breach',
-                 'sla_critical','sla_high','sla_medium','sla_low'];
+                 'sla_critical','sla_high','sla_medium','sla_low','sla_enabled'];
   const result = {};
   keys.forEach(k => { result[k] = getSetting(k, ''); });
   // Boolean flags for secrets — never expose the raw values
@@ -1633,7 +1633,7 @@ app.get('/api/settings', requireAuth, wrap((req, res) => {
 app.put('/api/settings/:key', requireRole('admin'), wrap((req, res) => {
   const allowed = ['vt_key','abuseipdb_key','org_name','smtp_host','smtp_port','smtp_user','smtp_pass','smtp_from',
                    'email_notifications_enabled','notif_case_created','notif_case_assigned','notif_case_closed','notif_sla_breach',
-                   'ingest_api_key','sla_critical','sla_high','sla_medium','sla_low',
+                   'ingest_api_key','sla_critical','sla_high','sla_medium','sla_low','sla_enabled',
                    'llm_api_key','llm_provider','llm_internal_ranges','llm_internal_domain'];
   const key = req.params.key;
   if(!allowed.includes(key)) return res.status(400).json({ error: 'Unknown setting key' });
@@ -2044,10 +2044,12 @@ function isInternalIP(ip, ranges){
 }
 
 function isInternalHostname(hostname, internalDomain){
-  if(!hostname || !internalDomain) return false;
+  if(!hostname) return false;
   const h = hostname.toLowerCase();
-  const d = internalDomain.toLowerCase();
-  return h === d || h.endsWith('.'+d) || h.endsWith('.local') || h.endsWith('.internal') || h === 'localhost';
+  if(h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if(!internalDomain) return false;
+  const domains = internalDomain.split(',').map(d=>d.trim().toLowerCase()).filter(Boolean);
+  return domains.some(d => h === d || h.endsWith('.'+d));
 }
 
 function buildSanitizationMap(caseObj, parsedRanges, internalDomain){
